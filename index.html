@@ -1,0 +1,1693 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智排甘特 ScheduleFlow — 行程與專案甘特圖系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'ui-monospace', 'SFMono-Regular', 'monospace']
+          },
+          boxShadow: {
+            'soft': '0 1px 3px 0 rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.04)',
+            'card': '0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04)',
+            'drawer': '-8px 0 28px -6px rgba(15, 23, 42, 0.12)'
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+
+    :root {
+      --row-height: 54px;
+      --header-height: 54px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Task bar interaction cursor & transitions */
+    .gantt-bar {
+      user-select: none;
+      touch-action: none;
+      transition: box-shadow 140ms ease, filter 140ms ease, transform 120ms ease;
+    }
+    .gantt-bar:hover {
+      filter: brightness(1.03);
+      box-shadow: 0 6px 14px -3px rgba(15, 23, 42, 0.18);
+    }
+    .gantt-bar.dragging {
+      cursor: grabbing !important;
+      z-index: 35 !important;
+      box-shadow: 0 12px 24px -4px rgba(15, 23, 42, 0.25);
+      opacity: 0.96;
+    }
+
+    .resize-handle {
+      touch-action: none;
+      transition: opacity 150ms ease, background-color 150ms ease;
+    }
+    .gantt-bar:hover .resize-handle,
+    .gantt-bar.selected .resize-handle,
+    .gantt-bar.resizing .resize-handle {
+      opacity: 1;
+    }
+
+    /* Striped background for unstarted progress */
+    .bar-track-pattern {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.08),
+        rgba(255, 255, 255, 0.08) 8px,
+        transparent 8px,
+        transparent 16px
+      );
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 text-slate-900">
+
+  <!-- Top Application Header & Toolbar -->
+  <header class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 z-30 shrink-0 shadow-soft">
+    <!-- Brand + Quick Stats -->
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-500 flex items-center justify-center text-white shadow-sm">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-900">ScheduleFlow 甘特排程</h1>
+            <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+              行程與專案視覺化
+            </span>
+          </div>
+          <p id="summary-stats" class="text-[11px] text-slate-500 hidden sm:block">載入中...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center / Right Controls -->
+    <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+      <!-- Search Input -->
+      <div class="relative">
+        <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+        <input
+          id="search-input"
+          type="text"
+          placeholder="搜尋行程、負責人..."
+          class="pl-8 pr-7 py-1.5 text-xs sm:text-sm bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-lg w-36 sm:w-48 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+        />
+        <button
+          id="clear-search-btn"
+          title="清除搜尋"
+          class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+        >✕</button>
+      </div>
+
+      <!-- Category Filter -->
+      <select
+        id="category-filter"
+        aria-label="篩選分類"
+        class="py-1.5 px-2.5 text-xs sm:text-sm bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
+      >
+        <option value="ALL">全部分類</option>
+        <option value="工作專案">工作專案</option>
+        <option value="旅遊行程">旅遊行程</option>
+        <option value="活動籌備">活動籌備</option>
+        <option value="個人生活">個人生活</option>
+      </select>
+
+      <!-- Assignee Filter -->
+      <select
+        id="assignee-filter"
+        aria-label="篩選負責人"
+        class="hidden md:block py-1.5 px-2.5 text-xs sm:text-sm bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
+      >
+        <option value="ALL">全部成員</option>
+      </select>
+
+      <!-- Zoom / Granularity Switcher -->
+      <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80" role="group" aria-label="時間粒度">
+        <button data-zoom="hour" class="zoom-btn px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition">時</button>
+        <button data-zoom="day" class="zoom-btn px-2.5 py-1 text-xs font-medium rounded-md bg-white text-indigo-700 shadow-xs transition">日</button>
+        <button data-zoom="week" class="zoom-btn px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition">週</button>
+        <button data-zoom="month" class="zoom-btn px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition">月</button>
+      </div>
+
+      <!-- Jump to Today -->
+      <button
+        id="jump-today-btn"
+        title="捲動至目前時間線"
+        class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition cursor-pointer"
+      >
+        <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+        <span>現在</span>
+      </button>
+
+      <!-- Toggle Dependencies -->
+      <button
+        id="toggle-deps-btn"
+        title="顯示或隱藏前置依賴箭頭"
+        class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 flex items-center gap-1.5 transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+        </svg>
+        <span class="hidden sm:inline">相依箭頭</span>
+      </button>
+
+      <!-- Reset Sample Data -->
+      <button
+        id="reset-sample-btn"
+        title="還原為預設示範行程"
+        class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-200 hover:text-amber-800 text-slate-600 flex items-center gap-1 transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        <span class="hidden lg:inline">重置範例</span>
+      </button>
+
+      <!-- Primary Add Task CTA -->
+      <button
+        id="open-create-btn"
+        class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white shadow-sm flex items-center gap-1.5 transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+        </svg>
+        <span>新增行程/任務</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Category Legend Strip (Mobile/Compact friendly) -->
+  <div class="bg-white/90 border-b border-slate-200/80 px-3 sm:px-5 py-1.5 flex items-center justify-between gap-3 text-[11px] text-slate-600 shrink-0 overflow-x-auto">
+    <div class="flex items-center gap-3.5 shrink-0">
+      <span class="font-medium text-slate-400">分類圖例：</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span>工作專案</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>旅遊行程</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>活動籌備</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span>個人生活</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rotate-45 bg-rose-500 inline-block"></span>里程碑</span>
+    </div>
+    <div class="hidden md:flex items-center gap-4 text-slate-400 shrink-0">
+      <span>💡 拖曳色塊左右平移排程；拖曳左右邊緣調整時長；點擊列或色塊編輯詳情</span>
+    </div>
+  </div>
+
+  <!-- Main Workspace Split Pane -->
+  <main class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+    <!-- Left Task List Panel -->
+    <section
+      id="left-panel"
+      class="w-full lg:w-[430px] xl:w-[460px] h-[44%] lg:h-full bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col shrink-0 z-20"
+    >
+      <!-- Left Table Header -->
+      <div
+        style="height: var(--header-height);"
+        class="bg-slate-50/90 border-b border-slate-200 px-3 flex items-center text-[11px] font-semibold text-slate-500 uppercase tracking-wider shrink-0 select-none"
+      >
+        <div class="flex-1 min-w-0 pr-2">行程 / 任務名稱</div>
+        <div class="w-20 text-center hidden sm:block">負責人</div>
+        <div class="w-24 text-center">時長 / 進度</div>
+        <div class="w-7 text-right">操作</div>
+      </div>
+
+      <!-- Left Task Rows Container -->
+      <div id="task-list-body" class="flex-1 overflow-y-auto divide-y divide-slate-100">
+        <!-- Rendered dynamically -->
+      </div>
+    </section>
+
+    <!-- Right Interactive Gantt Timeline Panel -->
+    <section
+      id="gantt-panel"
+      class="flex-1 h-[56%] lg:h-full bg-slate-50/50 flex flex-col min-w-0 min-h-0 overflow-hidden relative"
+    >
+      <!-- Scrollable Timeline Viewport -->
+      <div id="gantt-scroll-container" class="flex-1 overflow-auto relative select-none">
+        <div id="gantt-canvas" class="relative min-h-full">
+          <!-- Sticky Timeline Time Header -->
+          <div
+            id="gantt-time-header"
+            style="height: var(--header-height);"
+            class="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 flex"
+          >
+            <!-- Rendered dynamically -->
+          </div>
+
+          <!-- Grid + Task Bars + Dependency SVG Layer -->
+          <div id="gantt-body" class="relative">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating Drag / Resize Tooltip -->
+      <div
+        id="drag-tooltip"
+        class="hidden fixed pointer-events-none z-50 px-2.5 py-1.5 rounded-lg bg-slate-900/95 text-white text-xs font-medium shadow-lg border border-slate-700/60"
+      ></div>
+    </section>
+  </main>
+
+  <!-- Right Slide-over Detail & Edit Drawer -->
+  <aside
+    id="detail-drawer"
+    aria-hidden="true"
+    class="fixed inset-y-0 right-0 w-full sm:w-[430px] bg-white shadow-drawer border-l border-slate-200 z-40 transform translate-x-full transition-transform duration-200 ease-out flex flex-col"
+  >
+    <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+      <div>
+        <span id="drawer-mode-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">編輯行程</span>
+        <h2 id="drawer-heading" class="text-base font-bold text-slate-900 mt-1">行程詳情設定</h2>
+      </div>
+      <button
+        id="close-drawer-btn"
+        aria-label="關閉側邊欄"
+        class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 flex items-center justify-center transition cursor-pointer"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <form id="task-form" class="flex-1 overflow-y-auto p-5 space-y-4">
+      <input type="hidden" id="form-task-id" />
+
+      <!-- Title -->
+      <div>
+        <label for="form-title" class="block text-xs font-semibold text-slate-700 mb-1">行程 / 任務名稱 <span class="text-rose-500">*</span></label>
+        <input
+          id="form-title"
+          type="text"
+          required
+          placeholder="例如：京都嵐山賞楓與竹林散策"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+        />
+      </div>
+
+      <!-- Category & Group -->
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="form-category" class="block text-xs font-semibold text-slate-700 mb-1">分類標籤</label>
+          <select
+            id="form-category"
+            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          >
+            <option value="工作專案">工作專案</option>
+            <option value="旅遊行程">旅遊行程</option>
+            <option value="活動籌備">活動籌備</option>
+            <option value="個人生活">個人生活</option>
+          </select>
+        </div>
+        <div>
+          <label for="form-group" class="block text-xs font-semibold text-slate-700 mb-1">所屬群組 / 階段</label>
+          <input
+            id="form-group"
+            type="text"
+            placeholder="例如：第一階段：規劃"
+            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+        </div>
+      </div>
+
+      <!-- Assignee & Milestone Toggle -->
+      <div class="grid grid-cols-2 gap-3 items-end">
+        <div>
+          <label for="form-assignee" class="block text-xs font-semibold text-slate-700 mb-1">負責人 / 同行者</label>
+          <input
+            id="form-assignee"
+            type="text"
+            placeholder="例如：林佳穎"
+            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+        </div>
+        <label class="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer select-none">
+          <input id="form-milestone" type="checkbox" class="w-4 h-4 rounded text-rose-600 focus:ring-rose-500 border-slate-300" />
+          <span class="text-xs font-semibold text-slate-700">設為里程碑 ◇</span>
+        </label>
+      </div>
+
+      <!-- Start & End DateTime -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="form-start" class="block text-xs font-semibold text-slate-700 mb-1">開始日期與時間</label>
+          <input
+            id="form-start"
+            type="datetime-local"
+            required
+            class="w-full px-2.5 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+        </div>
+        <div>
+          <label for="form-end" class="block text-xs font-semibold text-slate-700 mb-1">結束日期與時間</label>
+          <input
+            id="form-end"
+            type="datetime-local"
+            required
+            class="w-full px-2.5 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+        </div>
+      </div>
+      <p id="form-time-error" class="hidden text-xs text-rose-600 font-medium"></p>
+
+      <!-- Progress Slider -->
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label for="form-progress" class="text-xs font-semibold text-slate-700">完成進度</label>
+          <span id="form-progress-label" class="text-xs font-mono font-bold text-indigo-600">0%</span>
+        </div>
+        <input
+          id="form-progress"
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          class="w-full accent-indigo-600 cursor-pointer"
+        />
+        <div class="flex justify-between text-[10px] text-slate-400 mt-0.5">
+          <span>未開始 (0%)</span>
+          <span>進行中 (50%)</span>
+          <span>已完成 (100%)</span>
+        </div>
+      </div>
+
+      <!-- Predecessor Dependency (FS) -->
+      <div>
+        <label for="form-dependency" class="block text-xs font-semibold text-slate-700 mb-1">前置依賴任務 (Finish-to-Start)</label>
+        <select
+          id="form-dependency"
+          class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+        >
+          <option value="">無前置依賴</option>
+        </select>
+        <p class="text-[11px] text-slate-400 mt-1">若設定前置任務，甘特圖將繪製連接箭頭提示前後順序。</p>
+      </div>
+
+      <!-- Notes -->
+      <div>
+        <label for="form-notes" class="block text-xs font-semibold text-slate-700 mb-1">備註 / 交通與集合資訊</label>
+        <textarea
+          id="form-notes"
+          rows="3"
+          placeholder="填寫會議連結、車次航班、集合地點或待辦提醒..."
+          class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 resize-y"
+        ></textarea>
+      </div>
+
+      <!-- Form Action Footer -->
+      <div class="pt-3 border-t border-slate-200 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          id="delete-task-btn"
+          class="px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg border border-transparent hover:border-rose-200 transition cursor-pointer"
+        >
+          刪除行程
+        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id="cancel-drawer-btn"
+            class="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition cursor-pointer"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition cursor-pointer"
+          >
+            儲存變更
+          </button>
+        </div>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Drawer Backdrop -->
+  <div
+    id="drawer-backdrop"
+    class="hidden fixed inset-0 bg-slate-900/25 backdrop-blur-[1px] z-30 transition-opacity"
+  ></div>
+
+  <!-- Toast Notification -->
+  <div
+    id="toast-banner"
+    class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-medium shadow-lg flex items-center gap-2"
+  >
+    <span id="toast-text">已儲存</span>
+  </div>
+
+  <script>
+    /**
+     * ScheduleFlow 甘特排程系統
+     * 支援：時/日/週/月四種縮放粒度、搜尋與分類/成員篩選、拖曳平移排程、左右邊緣調整時長、
+     * 里程碑菱形、進度填充、前置依賴箭頭 (FS)、現在時間線、側邊欄詳情編輯與 localStorage 持久化。
+     */
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'scheduleflow_gantt_tasks_v1';
+      const ROW_HEIGHT = 54;
+      const HOUR_MS = 3600 * 1000;
+      const DAY_MS = 24 * HOUR_MS;
+
+      // Category visual theme tokens
+      const CATEGORY_THEMES = {
+        '工作專案': {
+          barBg: 'bg-indigo-600',
+          barFill: 'bg-indigo-400/45',
+          barBorder: 'border-indigo-700',
+          badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+          dot: 'bg-indigo-500',
+          stroke: '#4f46e5'
+        },
+        '旅遊行程': {
+          barBg: 'bg-emerald-600',
+          barFill: 'bg-emerald-300/45',
+          barBorder: 'border-emerald-700',
+          badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          dot: 'bg-emerald-500',
+          stroke: '#059669'
+        },
+        '活動籌備': {
+          barBg: 'bg-amber-500',
+          barFill: 'bg-amber-200/50',
+          barBorder: 'border-amber-600',
+          badge: 'bg-amber-50 text-amber-800 border-amber-200',
+          dot: 'bg-amber-500',
+          stroke: '#d97706'
+        },
+        '個人生活': {
+          barBg: 'bg-purple-600',
+          barFill: 'bg-purple-300/45',
+          barBorder: 'border-purple-700',
+          badge: 'bg-purple-50 text-purple-700 border-purple-200',
+          dot: 'bg-purple-500',
+          stroke: '#9333ea'
+        }
+      };
+
+      // Zoom configurations: pxPerHour determines timeline horizontal scale
+      const ZOOM_CONFIGS = {
+        hour: {
+          label: '時',
+          pxPerHour: 36,
+          stepHours: 2,
+          slotType: 'hour'
+        },
+        day: {
+          label: '日',
+          pxPerHour: 4.5, // 108px per day
+          stepHours: 24,
+          slotType: 'day'
+        },
+        week: {
+          label: '週',
+          pxPerHour: 1.65, // ~277px per week
+          stepHours: 168,
+          slotType: 'week'
+        },
+        month: {
+          label: '月',
+          pxPerHour: 0.52, // ~374px per 30 days
+          stepHours: 24,
+          slotType: 'month'
+        }
+      };
+
+      // Helper to create ISO-like local strings relative to a reference anchor
+      function makeDateFromOffset(baseDate, offsetDays, offsetHours = 0) {
+        const d = new Date(baseDate.getTime() + offsetDays * DAY_MS + offsetHours * HOUR_MS);
+        return formatLocalInputValue(d);
+      }
+
+      function formatLocalInputValue(date) {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      }
+
+      function parseDateSafe(val) {
+        const d = new Date(val);
+        return isNaN(d.getTime()) ? new Date() : d;
+      }
+
+      function formatShortDateTime(date) {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      }
+
+      function formatDuration(startDate, endDate) {
+        const diffMs = Math.max(0, endDate.getTime() - startDate.getTime());
+        const totalHours = diffMs / HOUR_MS;
+        if (totalHours < 24) {
+          return `${Math.max(1, Math.round(totalHours * 10) / 10)} 小時`;
+        }
+        const days = totalHours / 24;
+        return `${Math.round(days * 10) / 10} 天`;
+      }
+
+      function getInitials(name) {
+        if (!name) return '?';
+        const trimmed = name.trim();
+        return trimmed.length <= 2 ? trimmed : trimmed.slice(-2);
+      }
+
+      // Build realistic Traditional Chinese sample itinerary + project schedule anchored near current date
+      function createSampleTasks() {
+        const now = new Date();
+        const anchor = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0);
+
+        return [
+          {
+            id: 'task-1',
+            title: '年度產品發表會籌備與場勘',
+            category: '活動籌備',
+            group: '第一階段：企劃與場地',
+            assignee: '陳冠宇',
+            start: makeDateFromOffset(anchor, -3, 0),
+            end: makeDateFromOffset(anchor, -1, 8),
+            progress: 100,
+            milestone: false,
+            dependsOn: null,
+            notes: '確認主舞台燈光音響規格、貴賓席動線與直播備援網路。'
+          },
+          {
+            id: 'task-2',
+            title: '主視覺設計定稿與媒體邀約',
+            category: '工作專案',
+            group: '第一階段：企劃與場地',
+            assignee: '林佳穎',
+            start: makeDateFromOffset(anchor, -1, 0),
+            end: makeDateFromOffset(anchor, 1, 9),
+            progress: 75,
+            milestone: false,
+            dependsOn: 'task-1',
+            notes: '完成中英文新聞稿、KOL 邀請函寄送與視覺背板印刷校對。'
+          },
+          {
+            id: 'task-3',
+            title: '發表會前置準備完成里程碑',
+            category: '活動籌備',
+            group: '第一階段：企劃與場地',
+            assignee: '陳冠宇',
+            start: makeDateFromOffset(anchor, 1, 9),
+            end: makeDateFromOffset(anchor, 1, 10),
+            progress: 60,
+            milestone: true,
+            dependsOn: 'task-2',
+            notes: '所有廠商進場時程與彩排流程表正式鎖定。'
+          },
+          {
+            id: 'task-4',
+            title: '台北 → 京都關西機場航班與飯店入住',
+            category: '旅遊行程',
+            group: '第二階段：京都深度旅',
+            assignee: '王怡婷',
+            start: makeDateFromOffset(anchor, 2, 0),
+            end: makeDateFromOffset(anchor, 2, 11),
+            progress: 40,
+            milestone: false,
+            dependsOn: null,
+            notes: '搭乘早班機前往 KIX，轉 HARUKA 特急至京都車站，寄放行李後前往烏丸飯店。'
+          },
+          {
+            id: 'task-5',
+            title: '嵐山渡月橋、天龍寺與竹林小徑散策',
+            category: '旅遊行程',
+            group: '第二階段：京都深度旅',
+            assignee: '王怡婷',
+            start: makeDateFromOffset(anchor, 2, 12),
+            end: makeDateFromOffset(anchor, 4, 8),
+            progress: 20,
+            milestone: false,
+            dependsOn: 'task-4',
+            notes: '建議上午 08:30 前抵達竹林避開人潮，安排保津川遊船與湯豆腐午餐。'
+          },
+          {
+            id: 'task-6',
+            title: 'Q1 跨部門 roadmap 同步與風險盤點',
+            category: '工作專案',
+            group: '第三階段：專案執行',
+            assignee: '張志明',
+            start: makeDateFromOffset(anchor, 1, 1),
+            end: makeDateFromOffset(anchor, 3, 7),
+            progress: 50,
+            milestone: false,
+            dependsOn: null,
+            notes: '遠端參與每日站會與關鍵交付節點確認，確保開發進度不受出差影響。'
+          },
+          {
+            id: 'task-7',
+            title: '年度健康檢查與體能訓練調整',
+            category: '個人生活',
+            group: '第四階段：日常平衡',
+            assignee: '林佳穎',
+            start: makeDateFromOffset(anchor, 4, 9),
+            end: makeDateFromOffset(anchor, 6, 8),
+            progress: 0,
+            milestone: false,
+            dependsOn: 'task-6',
+            notes: '預約家醫科健檢報告解讀，並排定每週三次 45 分鐘有氧與核心訓練。'
+          },
+          {
+            id: 'task-8',
+            title: '京都旅記整理與 Q1 專案總檢討',
+            category: '個人生活',
+            group: '第四階段：日常平衡',
+            assignee: '王怡婷',
+            start: makeDateFromOffset(anchor, 6, 9),
+            end: makeDateFromOffset(anchor, 6, 10),
+            progress: 0,
+            milestone: true,
+            dependsOn: 'task-5',
+            notes: '完成照片精選歸檔並產出下一階段行程與工作排程。'
+          }
+        ];
+      }
+
+      // Application state
+      const state = {
+        tasks: [],
+        zoom: 'day',
+        searchQuery: '',
+        categoryFilter: 'ALL',
+        assigneeFilter: 'ALL',
+        showDependencies: true,
+        selectedTaskId: null,
+        editingTaskId: null,
+        isCreating: false,
+        timelineStart: null,
+        timelineEnd: null,
+        interaction: null // Active drag/resize state
+      };
+
+      // DOM References
+      const els = {
+        summaryStats: document.getElementById('summary-stats'),
+        searchInput: document.getElementById('search-input'),
+        clearSearchBtn: document.getElementById('clear-search-btn'),
+        categoryFilter: document.getElementById('category-filter'),
+        assigneeFilter: document.getElementById('assignee-filter'),
+        zoomBtns: Array.from(document.querySelectorAll('.zoom-btn')),
+        jumpTodayBtn: document.getElementById('jump-today-btn'),
+        toggleDepsBtn: document.getElementById('toggle-deps-btn'),
+        resetSampleBtn: document.getElementById('reset-sample-btn'),
+        openCreateBtn: document.getElementById('open-create-btn'),
+        taskListBody: document.getElementById('task-list-body'),
+        ganttScrollContainer: document.getElementById('gantt-scroll-container'),
+        ganttCanvas: document.getElementById('gantt-canvas'),
+        ganttTimeHeader: document.getElementById('gantt-time-header'),
+        ganttBody: document.getElementById('gantt-body'),
+        dragTooltip: document.getElementById('drag-tooltip'),
+        drawer: document.getElementById('detail-drawer'),
+        drawerBackdrop: document.getElementById('drawer-backdrop'),
+        drawerModeBadge: document.getElementById('drawer-mode-badge'),
+        drawerHeading: document.getElementById('drawer-heading'),
+        closeDrawerBtn: document.getElementById('close-drawer-btn'),
+        cancelDrawerBtn: document.getElementById('cancel-drawer-btn'),
+        deleteTaskBtn: document.getElementById('delete-task-btn'),
+        taskForm: document.getElementById('task-form'),
+        formTaskId: document.getElementById('form-task-id'),
+        formTitle: document.getElementById('form-title'),
+        formCategory: document.getElementById('form-category'),
+        formGroup: document.getElementById('form-group'),
+        formAssignee: document.getElementById('form-assignee'),
+        formMilestone: document.getElementById('form-milestone'),
+        formStart: document.getElementById('form-start'),
+        formEnd: document.getElementById('form-end'),
+        formTimeError: document.getElementById('form-time-error'),
+        formProgress: document.getElementById('form-progress'),
+        formProgressLabel: document.getElementById('form-progress-label'),
+        formDependency: document.getElementById('form-dependency'),
+        formNotes: document.getElementById('form-notes'),
+        toastBanner: document.getElementById('toast-banner'),
+        toastText: document.getElementById('toast-text')
+      };
+
+      let toastTimer = null;
+      function showToast(message) {
+        els.toastText.textContent = message;
+        els.toastBanner.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          els.toastBanner.classList.add('hidden');
+        }, 2200);
+      }
+
+      // Persistence
+      function loadTasks() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              return parsed;
+            }
+          }
+        } catch (err) {
+          console.warn('讀取 localStorage 失敗，使用預設示範資料：', err);
+        }
+        const initial = createSampleTasks();
+        saveTasks(initial);
+        return initial;
+      }
+
+      function saveTasks(tasks = state.tasks) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+        } catch (err) {
+          console.warn('儲存至 localStorage 失敗：', err);
+        }
+      }
+
+      // Filtering logic
+      function getFilteredTasks() {
+        const q = state.searchQuery.trim().toLowerCase();
+        return state.tasks.filter((t) => {
+          if (state.categoryFilter !== 'ALL' && t.category !== state.categoryFilter) {
+            return false;
+          }
+          if (state.assigneeFilter !== 'ALL' && (t.assignee || '') !== state.assigneeFilter) {
+            return false;
+          }
+          if (q) {
+            const hay = `${t.title} ${t.assignee || ''} ${t.category || ''} ${t.group || ''} ${t.notes || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      // Compute timeline bounds with generous padding around tasks & current time
+      function computeTimelineBounds(tasks) {
+        const now = new Date();
+        let minTime = now.getTime() - 4 * DAY_MS;
+        let maxTime = now.getTime() + 10 * DAY_MS;
+
+        for (const t of tasks) {
+          const s = parseDateSafe(t.start).getTime();
+          const e = parseDateSafe(t.end).getTime();
+          if (s < minTime) minTime = s;
+          if (e > maxTime) maxTime = e;
+        }
+
+        // Pad by days depending on zoom
+        const padDays = state.zoom === 'hour' ? 2 : state.zoom === 'month' ? 14 : 5;
+        const startDate = new Date(minTime - padDays * DAY_MS);
+        startDate.setHours(0, 0, 0, 0);
+
+        const endDate = new Date(maxTime + padDays * DAY_MS);
+        endDate.setHours(23, 59, 59, 999);
+
+        // Ensure minimum span so timeline looks full
+        const minSpanMs = (state.zoom === 'hour' ? 6 : state.zoom === 'month' ? 90 : 21) * DAY_MS;
+        if (endDate.getTime() - startDate.getTime() < minSpanMs) {
+          endDate.setTime(startDate.getTime() + minSpanMs);
+        }
+
+        state.timelineStart = startDate;
+        state.timelineEnd = endDate;
+      }
+
+      function dateToX(date) {
+        const pxPerHour = ZOOM_CONFIGS[state.zoom].pxPerHour;
+        const diffHours = (date.getTime() - state.timelineStart.getTime()) / HOUR_MS;
+        return diffHours * pxPerHour;
+      }
+
+      function xToDate(x) {
+        const pxPerHour = ZOOM_CONFIGS[state.zoom].pxPerHour;
+        const hours = x / pxPerHour;
+        return new Date(state.timelineStart.getTime() + hours * HOUR_MS);
+      }
+
+      function snapDate(date) {
+        // Snap to 30 mins in hour zoom, 1 hour in day/week/month zoom
+        const snapMs = state.zoom === 'hour' ? 30 * 60 * 1000 : HOUR_MS;
+        return new Date(Math.round(date.getTime() / snapMs) * snapMs);
+      }
+
+      // Update assignee dropdown options dynamically
+      function refreshAssigneeOptions() {
+        const current = state.assigneeFilter;
+        const names = Array.from(
+          new Set(state.tasks.map((t) => (t.assignee || '').trim()).filter(Boolean))
+        );
+        els.assigneeFilter.innerHTML = '<option value="ALL">全部成員</option>';
+        names.forEach((name) => {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          els.assigneeFilter.appendChild(opt);
+        });
+        if (names.includes(current)) {
+          els.assigneeFilter.value = current;
+        } else {
+          state.assigneeFilter = 'ALL';
+          els.assigneeFilter.value = 'ALL';
+        }
+      }
+
+      // Update summary metrics
+      function updateSummaryStats(filteredTasks) {
+        const total = state.tasks.length;
+        const done = state.tasks.filter((t) => Number(t.progress) >= 100).length;
+        const avgProgress =
+          total > 0
+            ? Math.round(state.tasks.reduce((acc, t) => acc + (Number(t.progress) || 0), 0) / total)
+            : 0;
+        els.summaryStats.textContent = `共 ${total} 項行程（顯示 ${filteredTasks.length} 項）・已完成 ${done} 項・平均進度 ${avgProgress}%`;
+      }
+
+      // Render Left Task List
+      function renderTaskList(filteredTasks) {
+        els.taskListBody.innerHTML = '';
+
+        if (filteredTasks.length === 0) {
+          els.taskListBody.innerHTML = `
+            <div class="p-8 text-center text-slate-400 text-sm">
+              <p class="font-medium text-slate-500 mb-1">找不到符合條件的行程</p>
+              <p class="text-xs">請調整搜尋關鍵字、分類篩選，或點擊「新增行程/任務」。</p>
+            </div>
+          `;
+          return;
+        }
+
+        filteredTasks.forEach((task) => {
+          const theme = CATEGORY_THEMES[task.category] || CATEGORY_THEMES['工作專案'];
+          const startDate = parseDateSafe(task.start);
+          const endDate = parseDateSafe(task.end);
+          const isSelected = state.selectedTaskId === task.id;
+          const progress = Math.min(100, Math.max(0, Number(task.progress) || 0));
+
+          const row = document.createElement('div');
+          row.dataset.taskId = task.id;
+          row.style.height = `${ROW_HEIGHT}px`;
+          row.className = `px-3 flex items-center gap-2 transition cursor-pointer group ${
+            isSelected ? 'bg-indigo-50/80' : 'hover:bg-slate-50/90 bg-white'
+          }`;
+
+          row.innerHTML = `
+            <div class="flex-1 min-w-0 pr-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${
+                  task.milestone
+                    ? '<span title="里程碑" class="text-rose-500 text-xs font-bold shrink-0">◇</span>'
+                    : `<span class="w-2 h-2 rounded-full ${theme.dot} shrink-0"></span>`
+                }
+                <span class="text-xs sm:text-[13px] font-semibold text-slate-800 truncate ${isSelected ? 'text-indigo-900' : ''}">
+                  ${escapeHtml(task.title)}
+                </span>
+              </div>
+              <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
+                <span class="text-[10px] px-1.5 py-0.2 rounded border font-medium shrink-0 ${theme.badge}">
+                  ${escapeHtml(task.category || '一般')}
+                </span>
+                <span class="text-[10px] text-slate-400 truncate font-mono">
+                  ${formatShortDateTime(startDate)} → ${formatShortDateTime(endDate)}
+                </span>
+              </div>
+            </div>
+
+            <div class="w-20 hidden sm:flex items-center justify-center shrink-0">
+              ${
+                task.assignee
+                  ? `<span title="${escapeHtml(task.assignee)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200/80 max-w-full truncate">
+                      <span class="w-4 h-4 rounded-full bg-indigo-600/15 text-indigo-700 text-[9px] font-bold flex items-center justify-center shrink-0">${escapeHtml(getInitials(task.assignee))}</span>
+                      <span class="truncate">${escapeHtml(task.assignee)}</span>
+                    </span>`
+                  : '<span class="text-[11px] text-slate-300">—</span>'
+              }
+            </div>
+
+            <div class="w-24 flex flex-col justify-center shrink-0">
+              <div class="flex items-center justify-between text-[10px] font-mono text-slate-600 mb-0.5">
+                <span>${task.milestone ? '節點' : formatDuration(startDate, endDate)}</span>
+                <span class="font-semibold ${progress === 100 ? 'text-emerald-600' : 'text-slate-700'}">${progress}%</span>
+              </div>
+              <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  style="width: ${progress}%"
+                  class="h-full rounded-full ${progress === 100 ? 'bg-emerald-500' : theme.barBg} transition-all duration-200"
+                ></div>
+              </div>
+            </div>
+
+            <div class="w-7 flex items-center justify-end shrink-0">
+              <button
+                type="button"
+                title="編輯詳情"
+                class="edit-row-btn p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                </svg>
+              </button>
+            </div>
+          `;
+
+          row.addEventListener('click', () => {
+            state.selectedTaskId = task.id;
+            renderAll();
+            openEditDrawer(task.id);
+          });
+
+          els.taskListBody.appendChild(row);
+        });
+      }
+
+      // Render Right Gantt Timeline Header, Grid, Bars, Now Line & Dependencies
+      function renderGanttTimeline(filteredTasks) {
+        const totalHours = Math.max(24, (state.timelineEnd.getTime() - state.timelineStart.getTime()) / HOUR_MS);
+        const pxPerHour = ZOOM_CONFIGS[state.zoom].pxPerHour;
+        const totalWidth = Math.ceil(totalHours * pxPerHour);
+        const bodyHeight = Math.max(filteredTasks.length * ROW_HEIGHT, ROW_HEIGHT * 6);
+
+        els.ganttCanvas.style.width = `${totalWidth}px`;
+        els.ganttBody.style.width = `${totalWidth}px`;
+        els.ganttBody.style.height = `${bodyHeight}px`;
+
+        // Build header slots & vertical grid lines
+        const headerFrag = document.createDocumentFragment();
+        const gridFrag = document.createDocumentFragment();
+
+        const stepHours = ZOOM_CONFIGS[state.zoom].stepHours;
+        const stepMs = stepHours * HOUR_MS;
+        const startMs = state.timelineStart.getTime();
+        const endMs = state.timelineEnd.getTime();
+
+        const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+
+        for (let t = startMs; t < endMs; t += stepMs) {
+          const slotDate = new Date(t);
+          const nextDate = new Date(Math.min(endMs, t + stepMs));
+          const left = dateToX(slotDate);
+          const width = Math.max(12, dateToX(nextDate) - left);
+
+          const isWeekend = slotDate.getDay() === 0 || slotDate.getDay() === 6;
+
+          // Header cell
+          const cell = document.createElement('div');
+          cell.style.left = `${left}px`;
+          cell.style.width = `${width}px`;
+          cell.className = `shrink-0 border-r border-slate-200/80 px-1.5 flex flex-col justify-center text-center overflow-hidden ${
+            isWeekend && state.zoom !== 'hour' ? 'bg-slate-100/70' : ''
+          }`;
+
+          if (state.zoom === 'hour') {
+            cell.innerHTML = `
+              <span class="text-[10px] text-slate-400 leading-tight">${slotDate.getMonth() + 1}/${slotDate.getDate()}</span>
+              <span class="text-xs font-mono font-semibold text-slate-700 leading-tight">${String(slotDate.getHours()).padStart(2, '0')}:00</span>
+            `;
+          } else if (state.zoom === 'day') {
+            const isToday = isSameDay(slotDate, new Date());
+            cell.innerHTML = `
+              <span class="text-[10px] ${isToday ? 'text-rose-600 font-bold' : isWeekend ? 'text-rose-400' : 'text-slate-400'} leading-tight">
+                ${slotDate.getMonth() + 1}/${slotDate.getDate()} (${weekdays[slotDate.getDay()]})
+              </span>
+              <span class="text-xs font-semibold ${isToday ? 'text-rose-600' : 'text-slate-700'} leading-tight">
+                ${isToday ? '今天' : `${slotDate.getDate()}日`}
+              </span>
+            `;
+          } else if (state.zoom === 'week') {
+            const weekEnd = new Date(Math.min(endMs, t + 6 * DAY_MS));
+            cell.innerHTML = `
+              <span class="text-[10px] text-slate-400 leading-tight">${slotDate.getFullYear()}</span>
+              <span class="text-xs font-semibold text-slate-700 truncate leading-tight">
+                ${slotDate.getMonth() + 1}/${slotDate.getDate()} - ${weekEnd.getMonth() + 1}/${weekEnd.getDate()}
+              </span>
+            `;
+          } else {
+            // month zoom: show day ticks with month label on 1st
+            const isFirst = slotDate.getDate() === 1;
+            cell.innerHTML = `
+              <span class="text-[10px] ${isFirst ? 'text-indigo-600 font-bold' : 'text-slate-400'} leading-tight">
+                ${isFirst ? `${slotDate.getFullYear()}年${slotDate.getMonth() + 1}月` : `${slotDate.getMonth() + 1}月`}
+              </span>
+              <span class="text-[11px] font-mono ${isFirst ? 'text-indigo-700 font-bold' : 'text-slate-600'} leading-tight">
+                ${slotDate.getDate()}
+              </span>
+            `;
+          }
+          headerFrag.appendChild(cell);
+
+          // Grid column line
+          const colLine = document.createElement('div');
+          colLine.style.left = `${left}px`;
+          colLine.style.width = `${width}px`;
+          colLine.style.height = `${bodyHeight}px`;
+          colLine.className = `absolute top-0 border-r border-slate-200/60 pointer-events-none ${
+            isWeekend && state.zoom !== 'hour' ? 'bg-slate-100/45' : ''
+          }`;
+          gridFrag.appendChild(colLine);
+        }
+
+        // Row horizontal dividers
+        filteredTasks.forEach((_, idx) => {
+          const rowLine = document.createElement('div');
+          rowLine.style.top = `${(idx + 1) * ROW_HEIGHT}px`;
+          rowLine.style.width = `${totalWidth}px`;
+          rowLine.className = 'absolute left-0 border-b border-slate-100 pointer-events-none';
+          gridFrag.appendChild(rowLine);
+        });
+
+        // "現在 / 今天" vertical indicator line
+        const now = new Date();
+        const nowX = dateToX(now);
+        const nowLine = document.createElement('div');
+        nowLine.style.left = `${nowX}px`;
+        nowLine.style.height = `${bodyHeight}px`;
+        nowLine.className = 'absolute top-0 w-[2px] bg-rose-500/80 z-20 pointer-events-none';
+        nowLine.innerHTML = `
+          <div class="sticky top-0 -translate-x-1/2 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold whitespace-nowrap shadow-xs">
+            現在
+          </div>
+        `;
+        gridFrag.appendChild(nowLine);
+
+        els.ganttTimeHeader.innerHTML = '';
+        els.ganttTimeHeader.style.width = `${totalWidth}px`;
+        els.ganttTimeHeader.appendChild(headerFrag);
+
+        els.ganttBody.innerHTML = '';
+        els.ganttBody.appendChild(gridFrag);
+
+        // Render Task Bars & Milestones and record coordinates for dependency connectors
+        const barMetrics = new Map();
+
+        filteredTasks.forEach((task, rowIndex) => {
+          const theme = CATEGORY_THEMES[task.category] || CATEGORY_THEMES['工作專案'];
+          const startDate = parseDateSafe(task.start);
+          const endDate = parseDateSafe(task.end);
+          const startX = dateToX(startDate);
+          const endX = Math.max(startX + 18, dateToX(endDate));
+          const width = Math.max(24, endX - startX);
+          const top = rowIndex * ROW_HEIGHT + 11;
+          const height = ROW_HEIGHT - 22;
+          const isSelected = state.selectedTaskId === task.id;
+          const progress = Math.min(100, Math.max(0, Number(task.progress) || 0));
+
+          if (task.milestone) {
+            // Milestone Diamond
+            const diamondSize = 24;
+            const centerX = startX;
+            const centerY = rowIndex * ROW_HEIGHT + ROW_HEIGHT / 2;
+            const left = centerX - diamondSize / 2;
+            const topDiamond = centerY - diamondSize / 2;
+
+            barMetrics.set(task.id, {
+              startX: centerX - diamondSize / 2,
+              endX: centerX + diamondSize / 2,
+              centerY
+            });
+
+            const mEl = document.createElement('div');
+            mEl.dataset.taskId = task.id;
+            mEl.style.left = `${left}px`;
+            mEl.style.top = `${topDiamond}px`;
+            mEl.style.width = `${diamondSize}px`;
+            mEl.style.height = `${diamondSize}px`;
+            mEl.className = `gantt-bar absolute z-10 flex items-center justify-center cursor-grab ${
+              isSelected ? 'selected ring-2 ring-offset-2 ring-rose-500 rotate-45 rounded-md' : ''
+            }`;
+
+            mEl.innerHTML = `
+              <div class="w-4 h-4 rotate-45 bg-rose-500 border-2 border-white shadow-md flex items-center justify-center"></div>
+              <span class="ml-4 text-[11px] font-semibold text-slate-800 whitespace-nowrap pointer-events-none bg-white/85 px-1.5 py-0.5 rounded shadow-2xs">
+                ◇ ${escapeHtml(task.title)}
+              </span>
+            `;
+
+            attachBarInteractions(mEl, task, 'move');
+            els.ganttBody.appendChild(mEl);
+          } else {
+            // Standard Schedule Bar
+            barMetrics.set(task.id, {
+              startX,
+              endX: startX + width,
+              centerY: top + height / 2
+            });
+
+            const bar = document.createElement('div');
+            bar.dataset.taskId = task.id;
+            bar.style.left = `${startX}px`;
+            bar.style.top = `${top}px`;
+            bar.style.width = `${width}px`;
+            bar.style.height = `${height}px`;
+            bar.className = `gantt-bar bar-track-pattern absolute z-10 rounded-lg border ${theme.barBg} ${theme.barBorder} text-white flex items-center cursor-grab overflow-visible ${
+              isSelected ? 'selected ring-2 ring-offset-1 ring-slate-900' : ''
+            }`;
+
+            bar.innerHTML = `
+              <!-- Progress Fill -->
+              <div
+                style="width: ${progress}%"
+                class="h-full ${theme.barFill} rounded-l-[7px] ${progress >= 100 ? 'rounded-r-[7px]' : ''} pointer-events-none transition-all duration-150"
+              ></div>
+
+              <!-- Bar Label -->
+              <div class="absolute inset-0 px-2.5 flex items-center justify-between gap-1.5 pointer-events-none overflow-hidden">
+                <span class="text-xs font-semibold truncate drop-shadow-2xs">
+                  ${escapeHtml(task.title)}
+                </span>
+                ${
+                  width > 82
+                    ? `<span class="text-[10px] font-mono bg-black/20 px-1.5 py-0.2 rounded shrink-0">${progress}%</span>`
+                    : ''
+                }
+              </div>
+
+              <!-- Left Edge Resize Handle -->
+              <div
+                data-resize="left"
+                title="拖曳調整開始時間"
+                class="resize-handle opacity-0 absolute -left-1 top-1 bottom-1 w-2.5 rounded-l bg-white/90 hover:bg-white cursor-ew-resize shadow-xs"
+              ></div>
+
+              <!-- Right Edge Resize Handle -->
+              <div
+                data-resize="right"
+                title="拖曳調整結束時間"
+                class="resize-handle opacity-0 absolute -right-1 top-1 bottom-1 w-2.5 rounded-r bg-white/90 hover:bg-white cursor-ew-resize shadow-xs"
+              ></div>
+            `;
+
+            attachBarInteractions(bar, task);
+            els.ganttBody.appendChild(bar);
+          }
+        });
+
+        // Render SVG Dependency Connectors (Finish-to-Start)
+        if (state.showDependencies) {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', String(totalWidth));
+          svg.setAttribute('height', String(bodyHeight));
+          svg.style.position = 'absolute';
+          svg.style.top = '0';
+          svg.style.left = '0';
+          svg.style.pointerEvents = 'none';
+          svg.style.zIndex = '5';
+
+          const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+          const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+          marker.setAttribute('id', 'dep-arrow');
+          marker.setAttribute('markerWidth', '7');
+          marker.setAttribute('markerHeight', '7');
+          marker.setAttribute('refX', '6');
+          marker.setAttribute('refY', '3.5');
+          marker.setAttribute('orient', 'auto');
+
+          const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+          poly.setAttribute('points', '0 0, 7 3.5, 0 7');
+          poly.setAttribute('fill', '#64748b');
+          marker.appendChild(poly);
+          defs.appendChild(marker);
+          svg.appendChild(defs);
+
+          filteredTasks.forEach((task) => {
+            if (!task.dependsOn) return;
+            const predMetrics = barMetrics.get(task.dependsOn);
+            const succMetrics = barMetrics.get(task.id);
+            if (!predMetrics || !succMetrics) return;
+
+            const x1 = predMetrics.endX;
+            const y1 = predMetrics.centerY;
+            const x2 = succMetrics.startX - 2;
+            const y2 = succMetrics.centerY;
+
+            // Orthogonal elbow path with rounded corners
+            const midX = x1 + 14;
+            let d = '';
+            if (x2 > midX) {
+              d = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+            } else {
+              const detourY = y2 >= y1 ? y1 + ROW_HEIGHT * 0.42 : y1 - ROW_HEIGHT * 0.42;
+              d = `M ${x1} ${y1} L ${x1 + 10} ${y1} L ${x1 + 10} ${detourY} L ${x2 - 10} ${detourY} L ${x2 - 10} ${y2} L ${x2} ${y2}`;
+            }
+
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', d);
+            path.setAttribute('fill', 'none');
+            path.setAttribute('stroke', '#64748b');
+            path.setAttribute('stroke-width', '1.6');
+            path.setAttribute('stroke-dasharray', '3 2');
+            path.setAttribute('marker-end', 'url(#dep-arrow)');
+            svg.appendChild(path);
+          });
+
+          els.ganttBody.appendChild(svg);
+        }
+      }
+
+      function isSameDay(a, b) {
+        return (
+          a.getFullYear() === b.getFullYear() &&
+          a.getMonth() === b.getMonth() &&
+          a.getDate() === b.getDate()
+        );
+      }
+
+      // Attach pointer drag & edge resize interactions on Gantt bars
+      function attachBarInteractions(barEl, task, forcedMode = null) {
+        barEl.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+          const resizeDir = forcedMode ? 'move' : e.target.dataset.resize || 'move';
+          const mode = resizeDir === 'move' ? 'move' : resizeDir === 'left' ? 'resize-left' : 'resize-right';
+
+          e.stopPropagation();
+          barEl.setPointerCapture(e.pointerId);
+
+          state.selectedTaskId = task.id;
+          const origStart = parseDateSafe(task.start);
+          const origEnd = parseDateSafe(task.end);
+
+          state.interaction = {
+            taskId: task.id,
+            mode,
+            startX: e.clientX,
+            origStart,
+            origEnd,
+            currentStart: new Date(origStart.getTime()),
+            currentEnd: new Date(origEnd.getTime()),
+            moved: false,
+            barEl
+          };
+
+          barEl.classList.add('dragging');
+          if (mode !== 'move') barEl.classList.add('resizing');
+        });
+
+        barEl.addEventListener('pointermove', (e) => {
+          const inter = state.interaction;
+          if (!inter || inter.taskId !== task.id) return;
+
+          const dx = e.clientX - inter.startX;
+          if (Math.abs(dx) > 3) {
+            inter.moved = true;
+          }
+          if (!inter.moved) return;
+
+          const pxPerHour = ZOOM_CONFIGS[state.zoom].pxPerHour;
+          const deltaHours = dx / pxPerHour;
+          const deltaMs = deltaHours * HOUR_MS;
+
+          const minDurationMs = 30 * 60 * 1000; // Minimum 30 mins
+
+          if (inter.mode === 'move') {
+            const newStart = snapDate(new Date(inter.origStart.getTime() + deltaMs));
+            const duration = inter.origEnd.getTime() - inter.origStart.getTime();
+            const newEnd = new Date(newStart.getTime() + duration);
+            inter.currentStart = newStart;
+            inter.currentEnd = newEnd;
+          } else if (inter.mode === 'resize-right') {
+            const candidateEnd = snapDate(new Date(inter.origEnd.getTime() + deltaMs));
+            inter.currentEnd = new Date(Math.max(inter.origStart.getTime() + minDurationMs, candidateEnd.getTime()));
+          } else if (inter.mode === 'resize-left') {
+            const candidateStart = snapDate(new Date(inter.origStart.getTime() + deltaMs));
+            inter.currentStart = new Date(Math.min(inter.origEnd.getTime() - minDurationMs, candidateStart.getTime()));
+          }
+
+          // Live visual update of bar position & width
+          const sX = dateToX(inter.currentStart);
+          const eX = Math.max(sX + 18, dateToX(inter.currentEnd));
+          if (task.milestone) {
+            barEl.style.left = `${sX - 12}px`;
+          } else {
+            barEl.style.left = `${sX}px`;
+            barEl.style.width = `${Math.max(24, eX - sX)}px`;
+          }
+
+          // Show floating tooltip near pointer
+          els.dragTooltip.classList.remove('hidden');
+          els.dragTooltip.style.left = `${e.clientX + 14}px`;
+          els.dragTooltip.style.top = `${e.clientY - 34}px`;
+          els.dragTooltip.textContent = `${formatShortDateTime(inter.currentStart)} → ${formatShortDateTime(inter.currentEnd)} (${formatDuration(inter.currentStart, inter.currentEnd)})`;
+        });
+
+        const finishInteraction = (e) => {
+          const inter = state.interaction;
+          if (!inter || inter.taskId !== task.id) return;
+
+          try {
+            if (barEl.hasPointerCapture(e.pointerId)) {
+              barEl.releasePointerCapture(e.pointerId);
+            }
+          } catch (_) {}
+
+          barEl.classList.remove('dragging', 'resizing');
+          els.dragTooltip.classList.add('hidden');
+          state.interaction = null;
+
+          if (!inter.moved) {
+            // Treat as click to open edit drawer
+            openEditDrawer(task.id);
+            return;
+          }
+
+          const target = state.tasks.find((t) => t.id === task.id);
+          if (target) {
+            target.start = formatLocalInputValue(inter.currentStart);
+            target.end = formatLocalInputValue(inter.currentEnd);
+            saveTasks();
+            renderAll();
+            showToast(`已更新「${target.title}」時間`);
+          }
+        };
+
+        barEl.addEventListener('pointerup', finishInteraction);
+        barEl.addEventListener('pointercancel', finishInteraction);
+      }
+
+      // Drawer management (Create & Edit)
+      function populateDependencySelect(excludeId = null) {
+        els.formDependency.innerHTML = '<option value="">無前置依賴</option>';
+        state.tasks.forEach((t) => {
+          if (t.id === excludeId) return;
+          const opt = document.createElement('option');
+          opt.value = t.id;
+          opt.textContent = `${t.title} (${t.category})`;
+          els.formDependency.appendChild(opt);
+        });
+      }
+
+      function openCreateDrawer() {
+        state.isCreating = true;
+        state.editingTaskId = null;
+
+        els.drawerModeBadge.textContent = '新增行程';
+        els.drawerModeBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+        els.drawerHeading.textContent = '建立新行程或任務';
+        els.deleteTaskBtn.classList.add('hidden');
+        els.formTimeError.classList.add('hidden');
+
+        const base = new Date();
+        base.setMinutes(0, 0, 0);
+        const start = new Date(base.getTime() + DAY_MS);
+        const end = new Date(start.getTime() + 4 * HOUR_MS);
+
+        els.formTaskId.value = '';
+        els.formTitle.value = '';
+        els.formCategory.value = state.categoryFilter !== 'ALL' ? state.categoryFilter : '工作專案';
+        els.formGroup.value = '';
+        els.formAssignee.value = state.assigneeFilter !== 'ALL' ? state.assigneeFilter : '林佳穎';
+        els.formMilestone.checked = false;
+        els.formStart.value = formatLocalInputValue(start);
+        els.formEnd.value = formatLocalInputValue(end);
+        els.formProgress.value = 0;
+        els.formProgressLabel.textContent = '0%';
+        populateDependencySelect(null);
+        els.formDependency.value = '';
+        els.formNotes.value = '';
+
+        showDrawer();
+        setTimeout(() => els.formTitle.focus(), 120);
+      }
+
+      function openEditDrawer(taskId) {
+        const task = state.tasks.find((t) => t.id === taskId);
+        if (!task) return;
+
+        state.isCreating = false;
+        state.editingTaskId = task.id;
+        state.selectedTaskId = task.id;
+
+        els.drawerModeBadge.textContent = '編輯行程';
+        els.drawerModeBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700';
+        els.drawerHeading.textContent = '編輯行程與排程設定';
+        els.deleteTaskBtn.classList.remove('hidden');
+        els.formTimeError.classList.add('hidden');
+
+        els.formTaskId.value = task.id;
+        els.formTitle.value = task.title || '';
+        els.formCategory.value = task.category || '工作專案';
+        els.formGroup.value = task.group || '';
+        els.formAssignee.value = task.assignee || '';
+        els.formMilestone.checked = Boolean(task.milestone);
+        els.formStart.value = task.start;
+        els.formEnd.value = task.end;
+        const prog = Number(task.progress) || 0;
+        els.formProgress.value = prog;
+        els.formProgressLabel.textContent = `${prog}%`;
+        populateDependencySelect(task.id);
+        els.formDependency.value = task.dependsOn || '';
+        els.formNotes.value = task.notes || '';
+
+        showDrawer();
+      }
+
+      function showDrawer() {
+        els.drawer.classList.remove('translate-x-full');
+        els.drawer.setAttribute('aria-hidden', 'false');
+        els.drawerBackdrop.classList.remove('hidden');
+      }
+
+      function closeDrawer() {
+        els.drawer.classList.add('translate-x-full');
+        els.drawer.setAttribute('aria-hidden', 'true');
+        els.drawerBackdrop.classList.add('hidden');
+        state.editingTaskId = null;
+        state.isCreating = false;
+      }
+
+      // Form submit handler
+      els.taskForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = els.formTitle.value.trim();
+        if (!title) {
+          els.formTitle.focus();
+          return;
+        }
+
+        const startVal = els.formStart.value;
+        const endVal = els.formEnd.value;
+        const sDate = parseDateSafe(startVal);
+        const eDate = parseDateSafe(endVal);
+
+        if (eDate.getTime() < sDate.getTime()) {
+          els.formTimeError.textContent = '結束時間不能早於開始時間，請調整後再儲存。';
+          els.formTimeError.classList.remove('hidden');
+          return;
+        }
+        els.formTimeError.classList.add('hidden');
+
+        const payload = {
+          title,
+          category: els.formCategory.value,
+          group: els.formGroup.value.trim(),
+          assignee: els.formAssignee.value.trim(),
+          milestone: els.formMilestone.checked,
+          start: startVal,
+          end: endVal,
+          progress: Number(els.formProgress.value) || 0,
+          dependsOn: els.formDependency.value || null,
+          notes: els.formNotes.value.trim()
+        };
+
+        if (state.isCreating) {
+          const newTask = {
+            id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            ...payload
+          };
+          state.tasks.push(newTask);
+          state.selectedTaskId = newTask.id;
+          showToast(`已新增「${newTask.title}」`);
+        } else if (state.editingTaskId) {
+          const idx = state.tasks.findIndex((t) => t.id === state.editingTaskId);
+          if (idx !== -1) {
+            state.tasks[idx] = { ...state.tasks[idx], ...payload };
+            showToast(`已儲存「${payload.title}」`);
+          }
+        }
+
+        saveTasks();
+        closeDrawer();
+        renderAll();
+      });
+
+      els.deleteTaskBtn.addEventListener('click', () => {
+        if (!state.editingTaskId) return;
+        const target = state.tasks.find((t) => t.id === state.editingTaskId);
+        const name = target ? target.title : '此行程';
+        state.tasks = state.tasks
+          .filter((t) => t.id !== state.editingTaskId)
+          .map((t) => (t.dependsOn === state.editingTaskId ? { ...t, dependsOn: null } : t));
+
+        if (state.selectedTaskId === state.editingTaskId) {
+          state.selectedTaskId = null;
+        }
+
+        saveTasks();
+        closeDrawer();
+        renderAll();
+        showToast(`已刪除「${name}」`);
+      });
+
+      els.formProgress.addEventListener('input', () => {
+        els.formProgressLabel.textContent = `${els.formProgress.value}%`;
+      });
+
+      // Toolbar & Filter events
+      els.searchInput.addEventListener('input', () => {
+        state.searchQuery = els.searchInput.value;
+        els.clearSearchBtn.classList.toggle('hidden', !state.searchQuery);
+        renderAll();
+      });
+
+      els.clearSearchBtn.addEventListener('click', () => {
+        els.searchInput.value = '';
+        state.searchQuery = '';
+        els.clearSearchBtn.classList.add('hidden');
+        renderAll();
+      });
+
+      els.categoryFilter.addEventListener('change', () => {
+        state.categoryFilter = els.categoryFilter.value;
+        renderAll();
+      });
+
+      els.assigneeFilter.addEventListener('change', () => {
+        state.assigneeFilter = els.assigneeFilter.value;
+        renderAll();
+      });
+
+      els.zoomBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextZoom = btn.dataset.zoom;
+          if (!ZOOM_CONFIGS[nextZoom] || state.zoom === nextZoom) return;
+          state.zoom = nextZoom;
+
+          els.zoomBtns.forEach((b) => {
+            const active = b.dataset.zoom === nextZoom;
+            b.className = `zoom-btn px-2.5 py-1 text-xs font-medium rounded-md transition cursor-pointer ${
+              active ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`;
+          });
+
+          renderAll();
+          scrollToNow(true);
+        });
+      });
+
+      els.toggleDepsBtn.addEventListener('click', () => {
+        state.showDependencies = !state.showDependencies;
+        if (state.showDependencies) {
+          els.toggleDepsBtn.className =
+            'px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 flex items-center gap-1.5 transition cursor-pointer';
+        } else {
+          els.toggleDepsBtn.className =
+            'px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 flex items-center gap-1.5 transition cursor-pointer';
+        }
+        renderAll();
+        showToast(state.showDependencies ? '已顯示前置依賴箭頭' : '已隱藏前置依賴箭頭');
+      });
+
+      els.resetSampleBtn.addEventListener('click', () => {
+        const sample = createSampleTasks();
+        state.tasks = sample;
+        state.selectedTaskId = null;
+        state.searchQuery = '';
+        state.categoryFilter = 'ALL';
+        state.assigneeFilter = 'ALL';
+        els.searchInput.value = '';
+        els.clearSearchBtn.classList.add('hidden');
+        els.categoryFilter.value = 'ALL';
+        saveTasks(sample);
+        renderAll();
+        scrollToNow(true);
+        showToast('已還原為預設示範行程');
+      });
+
+      els.openCreateBtn.addEventListener('click', openCreateDrawer);
+      els.closeDrawerBtn.addEventListener('click', closeDrawer);
+      els.cancelDrawerBtn.addEventListener('click', closeDrawer);
+      els.drawerBackdrop.addEventListener('click', closeDrawer);
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && els.drawer.getAttribute('aria-hidden') === 'false') {
+          closeDrawer();
+        }
+      });
+
+      function scrollToNow(smooth = true) {
+        if (!state.timelineStart) return;
+        const nowX = dateToX(new Date());
+        const containerWidth = els.ganttScrollContainer.clientWidth || 800;
+        const targetScrollLeft = Math.max(0, nowX - containerWidth * 0.28);
+        els.ganttScrollContainer.scrollTo({
+          left: targetScrollLeft,
+          behavior: smooth ? 'smooth' : 'auto'
+        });
+      }
+
+      els.jumpTodayBtn.addEventListener('click', () => scrollToNow(true));
+
+      // Escape HTML helper
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      // Main render pipeline
+      function renderAll() {
+        refreshAssigneeOptions();
+        const filtered = getFilteredTasks();
+        computeTimelineBounds(filtered.length > 0 ? filtered : state.tasks);
+        updateSummaryStats(filtered);
+        renderTaskList(filtered);
+        renderGanttTimeline(filtered);
+      }
+
+      // Initialize application
+      state.tasks = loadTasks();
+      renderAll();
+      requestAnimationFrame(() => scrollToNow(false));
+    })();
+  </script>
+</body>
+</html>
